@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Annotated
 from contextlib import asynccontextmanager
+import asyncio
 import json
 import time
 import bcrypt
@@ -21,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Database import models, schemas
-from Database.database import Base, engine, get_db
+from Database.database import AsyncSessionLocal, Base, engine, get_db
 
 load_dotenv()
 
@@ -39,6 +40,9 @@ READINGS_TOPIC = "intruderalert/readings"
 async def lifespan(_app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    mqtt_client.user_data_set(asyncio.get_running_loop())
+    mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT)
+    mqtt_client.loop_start()
     yield
     await engine.dispose()
 
@@ -94,12 +98,15 @@ def subscribe_to_pi(client, userdata, flags, reason_code, properties):
 
 def save_reading(client, userdata, message):
     global last_reading
+    motion_before = pi_state["motion"]
     try:
         reading = json.loads(message.payload)
         pi_state["motion"] = bool(reading.get("motion", False))
         pi_state["light_level"] = reading.get("light_level")
     except (ValueError, AttributeError):
         return
+    if pi_state["motion"] and not motion_before:
+        asyncio.run_coroutine_threadsafe(save_motion_alert(), userdata)
     pi_state["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     last_reading = time.monotonic()
 
@@ -113,9 +120,6 @@ if MQTT_USER and MQTT_PASSWORD:
     mqtt_client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
 mqtt_client.on_connect = subscribe_to_pi
 mqtt_client.on_message = save_reading
-
-mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT)
-mqtt_client.loop_start()
 
 
 @app.get("/api/status", dependencies=[Depends(get_current_user)])
@@ -188,6 +192,32 @@ async def get_or_create_schedule(db: AsyncSession):
         schedule = models.Schedule()
         db.add(schedule)
     return schedule
+
+
+def is_armed(schedule: models.Schedule):
+    if schedule.mode == "on":
+        return True
+    if schedule.mode == "off":
+        return False
+    start = datetime.strptime(schedule.start_time, "%H:%M").time()
+    end = datetime.strptime(schedule.end_time, "%H:%M").time()
+    now = datetime.now().time()
+    if start < end:
+        return start <= now < end
+    return now >= start or now < end
+
+
+async def save_motion_alert():
+    async with AsyncSessionLocal() as db:
+        schedule = await get_or_create_schedule(db)
+        await db.flush()
+        if is_armed(schedule):
+            db.add(models.Alert(
+                timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                alert_type="motion",
+                message="Motion detected while the alarm was armed",
+            ))
+        await db.commit()
 
 
 @app.post("/mode", include_in_schema=False)
