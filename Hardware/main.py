@@ -1,14 +1,17 @@
-import asyncio
 import json
 import os
-import websockets
+import time
+import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
 from gpiozero import MotionSensor, MCP3008, Buzzer, LED
 
 load_dotenv()
 
-SERVER_URL = os.getenv("SERVER_URL")
-PI_SECRET_KEY = os.getenv("PI_SECRET_KEY")
+MQTT_BROKER = os.getenv("MQTT_BROKER", "localhost")
+MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
+MQTT_USER = os.getenv("MQTT_USER")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+READINGS_TOPIC = "intruderalert/readings"
 
 motion_sensor = MotionSensor(23)
 light_sensor = MCP3008(channel=0)
@@ -23,27 +26,36 @@ def read_sensors():
     }
 
 
-async def send_readings(websocket):
-    while True:
-        await websocket.send(json.dumps(read_sensors()))
-        await asyncio.sleep(1)
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code == 0:
+        print("Successfully connected to Intruder Alert MQTT broker!")
+    else:
+        print(f"Connection failed ({reason_code}). Retrying...")
 
 
-async def main():
-    while True:
-        try:
-            print(f"Connecting to {SERVER_URL}...")
-            async with websockets.connect(SERVER_URL, additional_headers={"X-Pi-Secret": PI_SECRET_KEY}) as ws:
-                print("Successfully connected to Intruder Alert backend!")
-                await send_readings(ws)
-        except Exception as e:
-            print(f"Connection failed ({e}). Retrying in 5 seconds...")
-            await asyncio.sleep(5)
+def main():
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    if MQTT_USER and MQTT_PASSWORD:
+        client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    client.on_connect = on_connect
+
+    print(f"Connecting to {MQTT_BROKER}:{MQTT_PORT}...")
+
+    client.connect_async(MQTT_BROKER, MQTT_PORT)
+    client.loop_start()
+
+    try:
+        while True:
+            client.publish(READINGS_TOPIC, json.dumps(read_sensors()))
+            time.sleep(1)
+    finally:
+        client.loop_stop()
+        client.disconnect()
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        main()
     except KeyboardInterrupt:
         print("Stopping sensors...")
     finally:
