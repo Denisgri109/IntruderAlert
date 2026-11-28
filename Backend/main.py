@@ -209,14 +209,19 @@ def is_armed(schedule: models.Schedule):
 
 async def save_motion_alert():
     async with AsyncSessionLocal() as db:
-        schedule = await get_or_create_schedule(db)
-        await db.flush()
-        if is_armed(schedule):
-            db.add(models.Alert(
-                timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                alert_type="motion",
-                message="Motion detected while the alarm was armed",
-            ))
+        result = await db.execute(select(models.Schedule))
+        schedule = result.scalars().first()
+        if not schedule:
+            schedule = models.Schedule(mode="schedule", start_time="22:00", end_time="05:00")
+        if not is_armed(schedule):
+            return
+
+        new_alert = models.Alert(
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            alert_type="motion",
+            message="Motion detected while the alarm was armed",
+        )
+        db.add(new_alert)
         await db.commit()
 
 
