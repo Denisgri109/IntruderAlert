@@ -32,8 +32,8 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60
 
 MQTT_BROKER = os.getenv("MQTT_BROKER", "localhost")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
-MQTT_USER = os.getenv("MQTT_USER")
-MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+MQTT_USER = os.getenv("MQTT_USER", "")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
 READINGS_TOPIC = "intruderalert/readings"
 
 @asynccontextmanager
@@ -80,6 +80,8 @@ async def get_current_user(request: Request, db: Annotated[AsyncSession, Depends
     return user
 
 
+PI_TIMEOUT_SECONDS = 5
+
 pi_state = {
     "online": False,
     "motion": False,
@@ -89,18 +91,19 @@ pi_state = {
 last_reading = None
 
 
-def subscribe_to_pi(client, userdata, flags, reason_code, properties):
+def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
+        print("Connected to MQTT broker")
         client.subscribe(READINGS_TOPIC)
     else:
-        print(f"Could not connect to the MQTT broker: {reason_code}")
+        print(f"Failed to connect to MQTT broker: {reason_code}")
 
 
-def save_reading(client, userdata, message):
+def on_message(client, userdata, msg):
     global last_reading
     motion_before = pi_state["motion"]
     try:
-        reading = json.loads(message.payload)
+        reading = json.loads(msg.payload)
         pi_state["motion"] = bool(reading.get("motion", False))
         pi_state["light_level"] = reading.get("light_level")
     except (ValueError, AttributeError):
@@ -112,14 +115,14 @@ def save_reading(client, userdata, message):
 
 
 def pi_online():
-    return last_reading is not None and time.monotonic() - last_reading < 5
+    return last_reading is not None and time.monotonic() - last_reading < PI_TIMEOUT_SECONDS
 
 
 mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 if MQTT_USER and MQTT_PASSWORD:
     mqtt_client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
-mqtt_client.on_connect = subscribe_to_pi
-mqtt_client.on_message = save_reading
+mqtt_client.on_connect = on_connect
+mqtt_client.on_message = on_message
 
 
 @app.get("/api/status", dependencies=[Depends(get_current_user)])
