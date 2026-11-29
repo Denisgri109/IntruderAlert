@@ -12,6 +12,7 @@ MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
 READINGS_TOPIC = "intruderalert/readings"
+CONTROL_TOPIC = "intruderalert/alarm"
 
 motion_sensor = MotionSensor(23)
 light_sensor = MCP3008(channel=0)
@@ -29,8 +30,24 @@ def read_sensors():
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
         print("Successfully connected to Intruder Alert MQTT broker!")
+        client.subscribe(CONTROL_TOPIC)
     else:
         print(f"Connection failed ({reason_code}). Retrying...")
+
+
+def on_message(client, userdata, msg):
+    try:
+        action = json.loads(msg.payload).get("action")
+    except (ValueError, AttributeError) as e:
+        print(f"Command error: {e}")
+        return
+
+    if action == "sound":
+        buzzer.on()
+        alarm_led.blink(on_time=0.3, off_time=0.3)
+    elif action == "stop":
+        buzzer.off()
+        alarm_led.off()
 
 
 def main():
@@ -38,6 +55,7 @@ def main():
     if MQTT_USER and MQTT_PASSWORD:
         client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
     client.on_connect = on_connect
+    client.on_message = on_message
 
     print(f"Connecting to {MQTT_BROKER}:{MQTT_PORT}...")
 

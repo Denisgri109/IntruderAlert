@@ -35,6 +35,7 @@ MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
 READINGS_TOPIC = "intruderalert/readings"
+CONTROL_TOPIC = "intruderalert/alarm"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -223,9 +224,11 @@ async def save_motion_alert():
             timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             alert_type="motion",
             message="Motion detected while the alarm was armed",
+            buzzer_triggered=1,
         )
         db.add(new_alert)
         await db.commit()
+        mqtt_client.publish(CONTROL_TOPIC, json.dumps({"action": "sound"}))
 
 
 @app.post("/mode", include_in_schema=False)
@@ -264,6 +267,21 @@ async def save_schedule(
     schedule.start_time = start_time
     schedule.end_time = end_time
     await db.commit()
+    return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/alarm", include_in_schema=False)
+async def control_alarm(
+    current_user: Annotated[models.User, Depends(get_current_user)],
+    action: str = Form(...),
+):
+    if action not in ("sound", "stop"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Action must be sound or stop")
+
+    if not pi_online():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Raspberry Pi is not connected")
+
+    mqtt_client.publish(CONTROL_TOPIC, json.dumps({"action": action}))
     return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
 
 
