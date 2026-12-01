@@ -3,7 +3,7 @@ import os
 import time
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
-from gpiozero import MotionSensor, MCP3008, Buzzer, LED
+from gpiozero import MotionSensor, DigitalInputDevice, Buzzer, LED
 
 load_dotenv()
 
@@ -15,7 +15,7 @@ READINGS_TOPIC = "intruderalert/readings"
 CONTROL_TOPIC = "intruderalert/alarm"
 
 motion_sensor = MotionSensor(23)
-light_sensor = MCP3008(channel=0)
+light_sensor = DigitalInputDevice(17, pull_up=True)
 buzzer = Buzzer(24, active_high=False)
 alarm_led = LED(25)
 
@@ -23,7 +23,7 @@ alarm_led = LED(25)
 def read_sensors():
     return {
         "motion": motion_sensor.is_active,
-        "light_level": round(light_sensor.value, 3),
+        "light_level": light_sensor.value,
     }
 
 
@@ -54,6 +54,8 @@ def main():
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     if MQTT_USER and MQTT_PASSWORD:
         client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    if MQTT_PORT == 8883:
+        client.tls_set()
     client.on_connect = on_connect
     client.on_message = on_message
 
