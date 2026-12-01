@@ -3,119 +3,254 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Intruder Alert | Smart Security</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <title>Dashboard | Intruder Alert</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}?v=6">
 </head>
 <body>
-    <div class="app-container">
-        
-<header class="app-header">
-    <div class="brand">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-accent"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        <h2>Dashboard</h2>
-    </div>
-    <div class="user-controls">
-        <span class="greeting">Welcome, <strong>{{ user.username }}</strong></span>
-        <a href="/logout" class="btn btn-outline btn-sm">Log out</a>
-    </div>
-</header>
+    <header class="header">
+        <a href="/dashboard" class="brand">Intruder<span>Alert</span></a>
+        <div class="account">
+            <span>{{ user.username }}</span>
+            <a href="/logout" class="button small">Log out</a>
+        </div>
+    </header>
 
-<main class="dashboard-grid">
-    <div class="dashboard-main-col">
-        <section class="alarm-section">
-            <div class="section-header">
+    <main class="page">
+        {% set current_mode = schedule.mode if schedule else 'schedule' %}
+
+        <section class="card status-card" id="status-card">
+            <span class="lamp"></span>
+            <div>
+                <h1 id="alarm-state">Checking...</h1>
+                <p id="alarm-detail"></p>
+            </div>
+            <span class="pi-status" id="pi-status">Connecting...</span>
+        </section>
+
+        <section class="readings">
+            <div class="card">
+                <p class="label">Motion</p>
+                <p class="value" id="motion">-</p>
+            </div>
+            <div class="card">
+                <p class="label">Light</p>
+                <p class="value" id="light">-</p>
+            </div>
+            <div class="card">
+                <p class="label">Last reading</p>
+                <p class="value small" id="last-seen">-</p>
+            </div>
+        </section>
+
+        <div class="columns">
+            <section class="card">
+                <h2>Controls</h2>
+
+                <h3>Mode</h3>
+                <div class="mode-buttons">
+                    <button type="button" class="button mode-button {% if current_mode == 'on' %}active{% endif %}" data-mode="on">Armed</button>
+                    <button type="button" class="button mode-button {% if current_mode == 'schedule' %}active{% endif %}" data-mode="schedule">Schedule</button>
+                    <button type="button" class="button mode-button {% if current_mode == 'off' %}active{% endif %}" data-mode="off">Off</button>
+                </div>
+                <p class="hint">Schedule mode only arms the alarm during your armed hours.</p>
+
+                <h3>Armed hours</h3>
+                <form class="schedule-form" id="schedule-form">
+                    <label>From
+                        <input type="time" name="start_time" value="{{ schedule.start_time if schedule else '22:00' }}" required>
+                    </label>
+                    <label>Until
+                        <input type="time" name="end_time" value="{{ schedule.end_time if schedule else '05:00' }}" required>
+                    </label>
+                    <button type="submit" class="button">Save</button>
+                </form>
+
                 <h3>Alarm</h3>
-                <span class="badge">Raspberry Pi</span>
-            </div>
-            <div class="card device-card">
-                <div class="device-header">
-                    <div class="device-title-wrapper">
-                        <div class="status-dot {{ 'online' if pi_online else 'offline' }}"></div>
-                        <h4>Intruder Alarm</h4>
-                    </div>
-                    <span class="status-badge {{ 'online' if pi_online else 'offline' }}">
-                        {{ 'Online' if pi_online else 'Offline' }}
-                    </span>
+                <div class="alarm-buttons">
+                    <button type="button" class="button danger alarm-button" data-action="sound" data-message="Alarm is sounding">Sound alarm</button>
+                    <button type="button" class="button alarm-button" data-action="stop" data-message="Alarm stopped">Stop alarm</button>
                 </div>
-                <div class="device-info">
-                    <p class="text-muted text-sm">Mode: <strong class="text-main">{{ schedule.mode if schedule else 'schedule' }}</strong></p>
-                    <div class="button-group mt-2">
-                        <a href="/mode" class="btn btn-outline btn-xs">Mode page</a>
-                        <a href="/schedule" class="btn btn-outline btn-xs">Schedule page</a>
-                    </div>
-                </div>
+            </section>
 
-                <div class="device-controls mt-3">
-                    <form action="/mode" method="post" class="control-form">
-                        <label>Mode</label>
-                        <div class="input-group">
-                            {% set current_mode = schedule.mode if schedule else 'schedule' %}
-                            <select name="mode" class="flex-1">
-                                <option value="schedule" {% if current_mode == 'schedule' %}selected{% endif %}>Schedule</option>
-                                <option value="on" {% if current_mode == 'on' %}selected{% endif %}>On (Armed)</option>
-                                <option value="off" {% if current_mode == 'off' %}selected{% endif %}>Off (Disarmed)</option>
-                            </select>
-                            <button type="submit" class="btn btn-outline btn-sm">Set</button>
-                        </div>
-                    </form>
+            <section class="card">
+                <h2>Alerts <span class="new-count" id="new-count"></span></h2>
+                <ul class="alert-list" id="alert-list"></ul>
+            </section>
+        </div>
+    </main>
 
-                    <form action="/schedule" method="post" class="control-form">
-                        <label>Schedule</label>
-                        <div class="input-group time-group">
-                            <input type="time" name="start_time" value="{{ schedule.start_time if schedule else '22:00' }}" required>
-                            <span class="text-muted">-</span>
-                            <input type="time" name="end_time" value="{{ schedule.end_time if schedule else '05:00' }}" required>
-                            <button type="submit" class="btn btn-outline btn-sm">Set</button>
-                        </div>
-                    </form>
+    <p class="message" id="message"></p>
 
-                    <form action="/alarm" method="post" class="control-form alarm-actions">
-                        <button type="submit" name="action" value="sound" class="btn btn-danger flex-1">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-                            Sound Alarm
-                        </button>
-                        <button type="submit" name="action" value="stop" class="btn btn-safe flex-1">Stop</button>
-                    </form>
-                </div>
-            </div>
-        </section>
-    </div>
+    <script>
+        const message = document.getElementById("message");
+        const alertList = document.getElementById("alert-list");
+        let lastAlerts = "";
+        let messageTimer;
 
-    <aside class="dashboard-side-col">
-        <section class="card alerts-card h-100">
-            <div class="section-header">
-                <h3>Activity Log</h3>
-                <span class="badge badge-subtle">Live</span>
-            </div>
-            <div class="alerts-container">
-                {% for alert in alerts %}
-                <div class="alert-item type-{{ alert.alert_type }}">
-                    <div class="alert-icon">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                    </div>
-                    <div class="alert-content">
-                        <span class="timestamp">{{ alert.timestamp }}</span>
-                        <p class="message">{{ alert.message }}</p>
-                        <form action="/alert/{{ alert.id }}/acknowledge" method="post" class="mt-2">
-                            <button type="submit" class="btn btn-xs btn-outline">Mark as seen</button>
-                        </form>
-                    </div>
-                </div>
-                {% endfor %}
-                {% if not alerts %}
-                <div class="empty-state">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-                    <p>All clear. No recent alerts.</p>
-                </div>
-                {% endif %}
-            </div>
-        </section>
-    </aside>
-</main>
+        const modeText = {
+            on: "Mode: always armed",
+            schedule: "Mode: armed during your armed hours",
+            off: "Mode: switched off",
+        };
 
-    </div>
+        function getErrorMessage(error) {
+            if (typeof error.detail === "string") {
+                return error.detail;
+            }
+            return "Something went wrong. Please try again.";
+        }
+
+        function showMessage(text, isError) {
+            message.textContent = text;
+            message.className = isError ? "message error" : "message";
+            clearTimeout(messageTimer);
+            messageTimer = setTimeout(() => {
+                message.textContent = "";
+            }, 3000);
+        }
+
+        async function postForm(url, formData, successText) {
+            try {
+                const response = await fetch(url, { method: "POST", body: formData });
+
+                if (response.ok) {
+                    showMessage(successText, false);
+                    loadDashboard();
+                } else {
+                    const error = await response.json();
+                    showMessage(getErrorMessage(error), true);
+                }
+            } catch (error) {
+                showMessage("Network error. Please check your connection and try again.", true);
+            }
+        }
+
+        document.querySelectorAll(".mode-button").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const formData = new FormData();
+                formData.append("mode", button.dataset.mode);
+                await postForm("/api/mode", formData, "Mode saved");
+            });
+        });
+
+        document.querySelectorAll(".alarm-button").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const formData = new FormData();
+                formData.append("action", button.dataset.action);
+                await postForm("/api/alarm", formData, button.dataset.message);
+            });
+        });
+
+        const scheduleForm = document.getElementById("schedule-form");
+        scheduleForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const formData = new FormData(scheduleForm);
+            await postForm("/api/schedule", formData, "Armed hours saved");
+        });
+
+        function showStatus(data) {
+            const statusCard = document.getElementById("status-card");
+            const alarmState = document.getElementById("alarm-state");
+            const piStatus = document.getElementById("pi-status");
+            const motion = document.getElementById("motion");
+            const light = document.getElementById("light");
+
+            if (data.armed && data.online && data.motion) {
+                statusCard.className = "card status-card intruder";
+                alarmState.textContent = "Movement detected";
+            } else if (data.armed) {
+                statusCard.className = "card status-card armed";
+                alarmState.textContent = "Alarm is armed";
+            } else {
+                statusCard.className = "card status-card disarmed";
+                alarmState.textContent = "Alarm is off";
+            }
+            document.getElementById("alarm-detail").textContent = modeText[data.mode];
+
+            if (data.online) {
+                piStatus.textContent = "Pi online";
+                piStatus.className = "pi-status online";
+                motion.textContent = data.motion ? "Movement" : "No movement";
+                light.textContent = data.light_level ? "Bright" : "Dark";
+            } else {
+                piStatus.textContent = "Pi offline";
+                piStatus.className = "pi-status offline";
+                motion.textContent = "-";
+                light.textContent = "-";
+            }
+            document.getElementById("last-seen").textContent = data.last_seen || "Never";
+
+            document.querySelectorAll(".alarm-button").forEach((button) => {
+                button.disabled = !data.online;
+            });
+            document.querySelectorAll(".mode-button").forEach((button) => {
+                button.classList.toggle("active", button.dataset.mode === data.mode);
+            });
+        }
+
+        function showAlerts(alerts) {
+            const alertsText = JSON.stringify(alerts);
+            if (alertsText === lastAlerts) {
+                return;
+            }
+            lastAlerts = alertsText;
+
+            const unseen = alerts.filter((alert) => !alert.acknowledged).length;
+            document.getElementById("new-count").textContent = unseen > 0 ? `${unseen} new` : "";
+
+            alertList.innerHTML = "";
+            if (alerts.length === 0) {
+                alertList.innerHTML = '<li class="empty">No alerts yet. Movement while the alarm is armed shows up here.</li>';
+                return;
+            }
+
+            alerts.forEach((alert) => {
+                const item = document.createElement("li");
+                item.className = alert.acknowledged ? "alert seen" : "alert";
+
+                const text = document.createElement("strong");
+                text.textContent = alert.message;
+                const time = document.createElement("span");
+                time.textContent = alert.timestamp;
+                item.append(text, time);
+
+                if (!alert.acknowledged) {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "button small";
+                    button.textContent = "Mark as seen";
+                    button.addEventListener("click", () => {
+                        postForm(`/api/alert/${alert.id}/acknowledge`, null, "Alert marked as seen");
+                    });
+                    item.append(button);
+                }
+
+                alertList.append(item);
+            });
+        }
+
+        async function loadDashboard() {
+            try {
+                const statusResponse = await fetch("/api/status");
+                if (statusResponse.status === 401) {
+                    window.location.href = "/login";
+                    return;
+                }
+                const data = await statusResponse.json();
+                showStatus(data);
+
+                const alertsResponse = await fetch("/api/alerts");
+                const alerts = await alertsResponse.json();
+                showAlerts(alerts);
+            } catch (error) {
+                const piStatus = document.getElementById("pi-status");
+                piStatus.textContent = "Can't reach the server";
+                piStatus.className = "pi-status offline";
+            }
+        }
+
+        loadDashboard();
+        setInterval(loadDashboard, 1000);
+    </script>
 </body>
 </html>

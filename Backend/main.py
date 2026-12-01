@@ -129,9 +129,23 @@ mqtt_client.on_message = on_message
 
 
 @app.get("/api/status", dependencies=[Depends(get_current_user)])
-async def get_pi_status():
+async def get_pi_status(db: Annotated[AsyncSession, Depends(get_db)]):
+    result = await db.execute(select(models.Schedule))
+    schedule = result.scalars().first()
+    if not schedule:
+        schedule = models.Schedule(mode="schedule", start_time="22:00", end_time="05:00")
+
     pi_state["online"] = pi_online()
+    pi_state["mode"] = schedule.mode
+    pi_state["armed"] = is_armed(schedule)
     return pi_state
+
+
+@app.get("/api/alerts", response_model=list[schemas.AlertResponse], dependencies=[Depends(get_current_user)])
+async def get_alerts(db: Annotated[AsyncSession, Depends(get_db)]):
+    result = await db.execute(select(models.Alert).order_by(models.Alert.id.desc()).limit(20))
+    alerts = result.scalars().all()
+    return alerts
 
 
 @app.get("/", include_in_schema=False, name="home")
@@ -155,40 +169,14 @@ async def dashboard_page(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[models.User, Depends(get_current_user)],
 ):
-    
-    result = await db.execute(select(models.Alert).order_by(models.Alert.id.desc()).limit(20))
-    alerts = result.scalars().all()
     result = await db.execute(select(models.Schedule))
     schedule = result.scalars().first()
 
     return templates.TemplateResponse(
         request,
         "dashboard.html",
-        {"title": "Dashboard", "user": current_user, "alerts": alerts, "schedule": schedule, "pi_online": pi_online()},
+        {"title": "Dashboard", "user": current_user, "schedule": schedule},
     )
-
-
-@app.get("/mode", include_in_schema=False, name="mode")
-async def mode_page(
-    request: Request,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[models.User, Depends(get_current_user)],
-):
-    result = await db.execute(select(models.Schedule))
-    schedule = result.scalars().first()
-    return templates.TemplateResponse(request, "mode.html", {"title": "Mode", "user": current_user, "schedule": schedule})
-
-
-@app.get("/schedule", include_in_schema=False, name="schedule")
-async def schedule_page(
-    request: Request,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[models.User, Depends(get_current_user)],
-):
-    result = await db.execute(select(models.Schedule))
-    schedule = result.scalars().first()
-    return templates.TemplateResponse(request, "schedule.html", {"title": "Schedule", "user": current_user, "schedule": schedule})
-
 
 
 async def get_or_create_schedule(db: AsyncSession):
@@ -233,7 +221,7 @@ async def save_motion_alert():
         mqtt_client.publish(CONTROL_TOPIC, json.dumps({"action": "sound"}))
 
 
-@app.post("/mode", include_in_schema=False)
+@app.post("/api/mode")
 async def save_mode(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[models.User, Depends(get_current_user)],
@@ -245,10 +233,10 @@ async def save_mode(
     schedule = await get_or_create_schedule(db)
     schedule.mode = mode
     await db.commit()
-    return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
+    return {"status": "ok", "mode": mode}
 
 
-@app.post("/schedule", include_in_schema=False)
+@app.post("/api/schedule")
 async def save_schedule(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[models.User, Depends(get_current_user)],
@@ -269,10 +257,10 @@ async def save_schedule(
     schedule.start_time = start_time
     schedule.end_time = end_time
     await db.commit()
-    return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
+    return {"status": "ok", "start_time": start_time, "end_time": end_time}
 
 
-@app.post("/alarm", include_in_schema=False)
+@app.post("/api/alarm")
 async def control_alarm(
     current_user: Annotated[models.User, Depends(get_current_user)],
     action: str = Form(...),
@@ -284,7 +272,20 @@ async def control_alarm(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Raspberry Pi is not connected")
 
     mqtt_client.publish(CONTROL_TOPIC, json.dumps({"action": action}))
-    return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
+    return {"status": "ok", "action": action}
+
+
+@app.post("/api/alert/{alert_id}/acknowledge", dependencies=[Depends(get_current_user)])
+async def acknowledge_alert(alert_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+    result = await db.execute(select(models.Alert).where(models.Alert.id == alert_id))
+    alert = result.scalars().first()
+    if not alert:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+
+    alert.acknowledged = 1
+    await db.commit()
+    await db.refresh(alert)
+    return alert
 
 
 def create_access_token(user_id: int):

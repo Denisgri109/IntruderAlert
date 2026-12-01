@@ -3,28 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Intruder Alert | Smart Security</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+    <title>{{ title }} | Intruder Alert</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}?v=6">
 </head>
 <body>
-    <div class="app-container">
-        
-<div class="center-wrapper">
-    <main class="card auth-card text-center">
-        <div class="error-icon">
-            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--accent-red)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-        </div>
-        <h1 class="error-code">{{ status_code }}</h1>
-        <p class="error-message">{{ message }}</p>
-        <div class="mt-4">
-            <a href="/dashboard" class="btn btn-outline">Return to Safety</a>
-        </div>
-    </main>
-</div>
+    <header class="header">
+        <a href="/" class="brand">Intruder<span>Alert</span></a>
+    </header>
 
-    </div>
+    <main class="form-page">
+        <section class="card form-card error-card">
+            <p class="error-code">{{ status_code }}</p>
+            <p>{{ message }}</p>
+            {% if status_code == 401 %}
+            <a href="/login" class="button primary">Log in</a>
+            {% else %}
+            <a href="/dashboard" class="button primary">Back to dashboard</a>
+            {% endif %}
+        </section>
+    </main>
 </body>
 </html>
