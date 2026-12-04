@@ -200,13 +200,13 @@
 
             alertList.innerHTML = "";
             if (alerts.length === 0) {
-                alertList.innerHTML = '<li class="empty">No alerts yet. Movement while the alarm is armed shows up here.</li>';
+                alertList.innerHTML = '<li class="empty">No alerts yet. Movement or a light change while the alarm is armed shows up here.</li>';
                 return;
             }
 
             alerts.forEach((alert) => {
                 const item = document.createElement("li");
-                item.className = alert.acknowledged ? "alert seen" : "alert";
+                item.className = alert.acknowledged ? "alert seen" : `alert ${alert.alert_type}`;
 
                 const text = document.createElement("strong");
                 text.textContent = alert.message;

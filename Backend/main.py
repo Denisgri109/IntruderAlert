@@ -4,12 +4,14 @@ from contextlib import asynccontextmanager
 import asyncio
 import json
 import time
-import bcrypt
 import os
 import jwt
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
+from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
+from pwdlib.hashers.bcrypt import BcryptHasher
 
 from fastapi import FastAPI, Request, HTTPException, status, Depends, Form
 from fastapi.staticfiles import StaticFiles
@@ -103,6 +105,7 @@ def on_connect(client, userdata, flags, reason_code, properties):
 def on_message(client, userdata, msg):
     global last_reading
     motion_before = pi_state["motion"]
+    light_before = pi_state["light_level"]
     try:
         reading = json.loads(msg.payload)
         pi_state["motion"] = bool(reading.get("motion", False))
@@ -111,6 +114,8 @@ def on_message(client, userdata, msg):
         return
     if pi_state["motion"] and not motion_before:
         asyncio.run_coroutine_threadsafe(save_motion_alert(), userdata)
+    if light_before is not None and pi_state["light_level"] != light_before and not pi_state["motion"]:
+        asyncio.run_coroutine_threadsafe(save_light_alert(pi_state["light_level"]), userdata)
     pi_state["last_seen"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     last_reading = time.monotonic()
 
@@ -219,6 +224,27 @@ async def save_motion_alert():
         db.add(new_alert)
         await db.commit()
         mqtt_client.publish(CONTROL_TOPIC, json.dumps({"action": "sound"}))
+
+
+async def save_light_alert(light_level):
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(models.Schedule))
+        schedule = result.scalars().first()
+        if not schedule:
+            schedule = models.Schedule(mode="schedule", start_time="22:00", end_time="05:00")
+        if not is_armed(schedule):
+            return
+
+        message = "Light turned on with no movement"
+        if not light_level:
+            message = "Light turned off with no movement"
+        new_alert = models.Alert(
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            alert_type="light",
+            message=message,
+        )
+        db.add(new_alert)
+        await db.commit()
 
 
 @app.post("/api/mode")
@@ -362,12 +388,15 @@ async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)], c
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
+password_hash = PasswordHash((Argon2Hasher(), BcryptHasher()))
+
+
 def get_password_hash(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return password_hash.hash(password)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+    return password_hash.verify(plain_password, hashed_password)
 
 
 @app.exception_handler(StarletteHTTPException)

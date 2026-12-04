@@ -472,6 +472,10 @@ label input {
     color: var(--muted);
 }
 
+.alert.light::before {
+    background: var(--amber);
+    box-shadow: 0 0 0 4px var(--amber-glow), 0 0 12px var(--amber);
+}
 .alert.seen::before {
     background: var(--border);
     box-shadow: none;
